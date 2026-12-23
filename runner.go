@@ -198,7 +198,7 @@ func diagnoseLog(logs string, node Node) string {
 	low := strings.ToLower(logs)
 	switch {
 	case strings.Contains(low, "no route to host"):
-		return fmt.Sprintf("发往 %s 的流量被本机网络或现有代理（如 Shadowrocket / Clash / v2rayN 的 TUN）拦截。请在现有代理规则里把 %s 设为直连（DIRECT），或先关闭其他代理后再启动", node.Server, node.Host())
+		return fmt.Sprintf("发往 %s 的流量被本机网络或现有代理（如 Shadowrocket / Clash / v2rayN 的 TUN）拦截。请在现有代理规则里把 %s 设为直连（DIRECT），开 TUN 时还需把 %s/32 加进路由排除地址（route_exclude_address），或先关闭其他代理后再启动", node.Server, node.Host(), node.Host())
 	case strings.Contains(low, "invalid config:"):
 		return "配置校验未通过，请看日志：\n" + tailLog(8)
 	case strings.Contains(low, "no protocol version in common"):

@@ -853,7 +853,7 @@ password     = "${TS_PASSWORD}"
 exits        = ["${_host}=${_hp}"]
 socks-listen = "127.0.0.1:1080"
 control      = "unix:yamabiko.sock"
-paths        = 4
+paths        = 1
 hop          = "10m"
 ${_socks_wire}
 
@@ -864,7 +864,7 @@ enabled = true
 nodes    = ["${_uri}"]
 tun-addr = "${TS_TUN_ADDR%.*}.2/24"
 control  = "unix:yamabiko.sock"
-paths    = 4
+paths    = 1
 hop      = "10m"
 
 [fec]

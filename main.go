@@ -174,7 +174,7 @@ func menuSettings(st *State) {
 			st.Settings.ListenAddr, st.Settings.Paths, st.Settings.Hop, st.Settings.FEC)
 		i := choose([]string{
 			"修改本地代理端口（默认 127.0.0.1:1080）",
-			"修改并发路径数 paths（默认 4，烂线建议 4）",
+			"修改并发路径数 paths（默认 1，streams 模式下推荐单路起步）",
 			"修改定期换源端口间隔 hop（默认 10m，填 0 关闭）",
 			"开关 FEC 前向纠错（默认开）",
 		}, 1)
@@ -234,14 +234,22 @@ func printGuide(st *State) {
 		nodeLabel = n.Name
 	}
 	hr()
-	fmt.Printf(`接进 v2rayN（推荐做分流 + TUN）：
+	fmt.Printf(`接进 v2rayN（推荐做分流；跑满速优先用系统代理）：
   1. 顶部「设置 → 路由设置」里编辑当前规则集，新增一条并拖到最顶部：
-     出站标签选 direct，IP 填 %s   （防止开 TUN 回环死循环）
-  2. 顶部「服务器 → 添加 Socks 服务器」：
+     出站标签选 direct，IP 填 %s   （防止回环）
+  2. 如果开启了「启用 Tun」，务必在「设置 → Tun 模式设置」里补两项，否则高频 UDP 会绕进虚拟网卡，把速度卡在 300M 左右并拉高 CPU 和丢包：
+     - 路由排除地址（route_exclude_address）添加：%s/32
+     - 协议栈（stack）选 system，不要用 gvisor
+  3. 顶部「服务器 → 添加 Socks 服务器」：
      别名：%s    地址：%s    端口：%s    用户名密码留空
-  3. 选中该节点，路由保持「绕过大陆」或规则模式，开启底部「启用 Tun」。
+  4. 选中该节点，路由保持「绕过大陆」或规则模式，启用系统代理或 Tun。
 
 接进 Clash Verge / mihomo（配置片段）：
+  tun:
+    enable: true
+    stack: system
+    route-exclude-address:
+      - %s/32
   proxies:
     - name: %s
       type: socks5
@@ -252,7 +260,7 @@ func printGuide(st *State) {
     - IP-CIDR,%s/32,DIRECT,no-resolve
 
 客户端数据目录：%s
-`, srvIP, nodeLabel, host, port, strconv.Quote(nodeLabel), host, port, srvIP, dataDir())
+`, srvIP, srvIP, nodeLabel, host, port, srvIP, strconv.Quote(nodeLabel), host, port, srvIP, dataDir())
 	hr()
 }
 

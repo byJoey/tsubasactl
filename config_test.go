@@ -22,7 +22,7 @@ func TestParseURIAndRenderTOML(t *testing.T) {
 		`password     = "secret123"`,
 		`exits        = ["dedirock-Tsubasa=23.238.13.36:26800"]`,
 		`socks-listen = "127.0.0.1:1080"`,
-		`paths        = 4`,
+		`paths        = 1`,
 		`hop          = "10m"`,
 		`look         = "quic"`,
 		`look-name    = "www.bing.com"`,

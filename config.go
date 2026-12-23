@@ -30,7 +30,7 @@ type Node struct {
 
 type Settings struct {
 	ListenAddr string `json:"listen_addr"` // 默认 127.0.0.1:1080
-	Paths      int    `json:"paths"`       // 默认 4
+	Paths      int    `json:"paths"`       // 默认 1
 	Hop        string `json:"hop"`         // 默认 10m，空表示关闭
 	FEC        bool   `json:"fec"`         // 默认 true
 }
@@ -44,7 +44,7 @@ type State struct {
 func defaultSettings() Settings {
 	return Settings{
 		ListenAddr: "127.0.0.1:1080",
-		Paths:      4,
+		Paths:      1,
 		Hop:        "10m",
 		FEC:        true,
 	}
@@ -80,7 +80,7 @@ func loadState() *State {
 		st.Settings.ListenAddr = "127.0.0.1:1080"
 	}
 	if st.Settings.Paths <= 0 {
-		st.Settings.Paths = 4
+		st.Settings.Paths = 1
 	}
 	return st
 }

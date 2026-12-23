@@ -79,9 +79,11 @@ tsb uninstall                # 彻底卸载客户端、核心与配置
 
 ## 配合 v2rayN 或 Clash Verge 做分流
 
-`tsb` 只在本地 `127.0.0.1:1080` 提供 SOCKS5 和 HTTP 混合代理，本身不做分流。如果同时开着 v2rayN、Clash Verge 或 Shadowrocket 等任何带 TUN 的代理软件，务必在路由规则最顶部把你的 Tsubasa 服务器 IP 设为 `direct` 直连；否则发往服务器的 UDP 会被 TUN 吸回导致回环，或直接报 `no route to host`。
+`tsb` 只在本地 `127.0.0.1:1080` 提供 SOCKS5 和 HTTP 混合代理，本身不做分流。配合 v2rayN、Clash Verge 或 Shadowrocket 使用时，在路由规则最顶部把你的 Tsubasa 服务器 IP 设为 `direct` 直连。
 
-执行 `tsb guide` 可以直接拿到带当前节点 IP 的 v2rayN 和 Clash 规则片段；临时排查也可以先关掉本机其他 TUN 代理再启动。
+如果开启了 TUN 模式，光加一条 `direct` 规则还不够，系统路由仍会把发往服务器的 UDP 吸进虚拟网卡，在 `gvisor` 用户态栈下容易掉包并拉高 CPU，把吞吐卡在 300 Mbps 左右。开 TUN 时还需要把服务器 IP 加进 TUN 的路由排除地址，v2rayN 填 `route_exclude_address`，mihomo 填 `route-exclude-address`，写成 `<服务器IP>/32`，并把 TUN 协议栈切到 `system`。追求最高速度也可以直接用系统代理模式不开 TUN。
+
+执行 `tsb guide` 可以直接拿到带当前节点 IP 的完整配置片段；临时排查也可以先关掉本机其他 TUN 代理再启动。
 
 ## 实测范围与已知限制
 
@@ -90,7 +92,7 @@ tsb uninstall                # 彻底卸载客户端、核心与配置
 已知限制：
 
 - 目前仅提供桌面端 CLI，主流手机代理客户端暂不支持 Tsubasa 协议
-- 高丢包高吞吐下 FEC 纠错会吃单核 CPU，没有 AVX2 的低配单核 VPS 速度下降明显
+- 高丢包高吞吐下 FEC 纠错会吃单核 CPU，没有 AVX2 的低配单核 VPS 速度下降明显；macOS 和 Windows 下的官方 `yamabiko` 没有 Linux 的 `recvmmsg` 和 UDP GRO，高丢包大带宽场景下客户端容易先顶到单核 CPU 上限
 - 纯 IPv6 机器做出口连不上 IPv4 目标和 Yamabiko 默认的 IPv4 DNS
 - `tsb` 暂不支持经由中继链 `via=` 的节点
 - `tsubasa-tun` 经宿主机内核 NAT 出网，流转发默认只拦回环和链路本地地址，不拦 `10.0.0.0/8` 等私有网段，也不做 BT 拦截
