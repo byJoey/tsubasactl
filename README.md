@@ -1,0 +1,114 @@
+# tsubasactl
+
+[Tsubasa](https://github.com/AFK-in-RL/tsubasa) 的服务端一键脚本与跨平台命令行客户端：
+
+- `server.sh`：Linux VPS 服务端安装与管理脚本，不依赖域名和 Cloudflare
+- `tsb`：Go 写的跨平台 CLI 客户端，支持直接导入 `tsubasa://` 链接，自动托管官方 `yamabiko` 核心并在本地提供 SOCKS5 和 HTTP 混合代理
+
+## 服务端安装
+
+要求 Linux VPS、root 登录且宿主机开启 `/dev/net/tun`，支持 amd64 和 arm64。已在 Debian 和 Ubuntu 实测，脚本也适配 CentOS、Alma、Rocky 和 Alpine，详情见下方实测范围。
+
+```sh
+curl -fsSL https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh | sh -s -- install
+```
+
+Alpine 默认没有 curl，换成 wget：
+
+```sh
+wget -qO- https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh | sh -s -- install
+```
+
+装完后会输出 `tsubasa://` 分享链接以及 `yamabiko.toml` 的代理模式和全局 TUN 模式两套配置模板，一并存放在权限为 `0600` 的 `/etc/tsubasa/client.txt`。同时脚本会安装到 `/usr/local/bin/tsb`，平时直接敲命令管理：
+
+```sh
+tsb              # 打开管理菜单
+tsb info         # 重新查看分享链接和客户端配置
+tsb port         # 修改端口或切换单多端口模式
+tsb mode         # 切换伪装模式与出口限速
+tsb reset        # 重置密码
+tsb update       # 更新 tsubasa-tun
+tsb log          # 查看日志
+tsb uninstall    # 彻底卸载并清理防火墙规则
+```
+
+非交互安装需要把环境变量写在管道右侧 `sh` 前面。`TSUBASA_LOOK` 可选 `quic` 或 `obfs`，`TSUBASA_MODE` 可选 `direct` 或 `mapped`，`TSUBASA_TCP_PORT=` 留空表示不启用 TCP 回退：
+
+```sh
+curl -fsSL https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh | \
+  TSUBASA_LOOK=quic TSUBASA_PORT=25000 TSUBASA_MODE=direct TSUBASA_TCP_PORT= sh -s -- install
+```
+
+### 安装脚本会做什么
+
+- 生成 `/etc/tsubasa/exit.toml`，开启 `streams`、`fec`、`gateway` 和 `multi`
+- 默认开启 `look = "quic"`，从内置的 6 个非 Cloudflare HTTP/3 目标站中随机挑一个做回落；链路 MTU 偏小或不希望依赖外部回落站时可切回 `obfs`
+- `quic` 模式下可在安装时或通过 `TSUBASA_TCP_PORT` 开启免证书 `tcp-listen`，作为 UDP 被彻底阻断时的回退
+- 独享公网且端口大于等于 `1024` 时自动监听连续 8 个 UDP 端口，客户端填首端口即可多路选优；小于 `1024` 的端口或 NAT 映射端口自动走单端口，避免占用相邻系统端口
+- 自动避开宿主机已占用的 `10.9.x.1/24` 网段
+- 自动在 `ufw`、`firewalld` 或 `iptables` 中放行所需端口；云厂商后台安全组仍需手动放行安装完成时显示的全部 UDP 端口以及可选的 TCP 回退端口
+
+## 客户端安装与使用
+
+### macOS 与 Linux
+
+```sh
+curl -fsSL https://github.com/byJoey/tsubasactl/releases/latest/download/install.sh | sh
+```
+
+脚本按系统架构从 Releases 下载 `tsb`，不需要 root，依次尝试装进 `/opt/homebrew/bin` 或 `/usr/local/bin`，均不可写时落到 `~/.local/bin` 并在不在 `PATH` 时给出提示。升级 `tsb` 本身重跑这条命令即可。
+
+### Windows
+
+到 [Releases](https://github.com/byJoey/tsubasactl/releases/latest) 下载 `tsb-windows-amd64.exe`，可改名为 `tsb.exe` 后在 PowerShell 里运行。Windows 版本目前属于实验性构建，暂未在真机完成实测。
+
+### 常用命令
+
+```sh
+tsb                          # 打开交互菜单
+tsb add 'tsubasa://...'      # 添加单条链接或 base64/多行订阅地址
+tsb start                    # 后台启动，默认监听 127.0.0.1:1080 混合代理
+tsb test --speed             # 测出口 IP、首包延迟和 10 MB 单线程下载速度
+tsb guide                    # 打印带当前节点 IP 的 v2rayN 和 Clash 配置
+tsb stop                     # 停止后台代理
+tsb update                   # 更新官方 yamabiko 核心
+tsb uninstall                # 彻底卸载客户端、核心与配置
+```
+
+首次启动会自动拉取对应系统的官方 `yamabiko` 二进制。节点、日志、配置和核心都放在用户主目录下的 `.tsubasa-cli`，可通过环境变量 `TSUBASA_CLI_HOME` 修改。
+
+## 配合 v2rayN 或 Clash Verge 做分流
+
+`tsb` 只在本地 `127.0.0.1:1080` 提供 SOCKS5 和 HTTP 混合代理，本身不做分流。如果同时开着 v2rayN、Clash Verge 或 Shadowrocket 等任何带 TUN 的代理软件，务必在路由规则最顶部把你的 Tsubasa 服务器 IP 设为 `direct` 直连；否则发往服务器的 UDP 会被 TUN 吸回导致回环，或直接报 `no route to host`。
+
+执行 `tsb guide` 可以直接拿到带当前节点 IP 的 v2rayN 和 Clash 规则片段；临时排查也可以先关掉本机其他 TUN 代理再启动。
+
+## 实测范围与已知限制
+
+已在 Debian 13 arm64、Ubuntu 26.04 amd64 和 Debian 12 amd64 服务端，以及 macOS arm64 和 Linux amd64 客户端跑通完整流程。CentOS、Alma、Rocky、Alpine OpenRC 与 Windows 仅通过语法或交叉编译检查，暂未在真机完整验证。
+
+已知限制：
+
+- 目前仅提供桌面端 CLI，主流手机代理客户端暂不支持 Tsubasa 协议
+- 高丢包高吞吐下 FEC 纠错会吃单核 CPU，没有 AVX2 的低配单核 VPS 速度下降明显
+- 纯 IPv6 机器做出口连不上 IPv4 目标和 Yamabiko 默认的 IPv4 DNS
+- `tsb` 暂不支持经由中继链 `via=` 的节点
+- `tsubasa-tun` 经宿主机内核 NAT 出网，流转发默认只拦回环和链路本地地址，不拦 `10.0.0.0/8` 等私有网段，也不做 BT 拦截
+- `look = "quic"` 与免证书 TCP 回退对陌生流量不校验 SNI 直接透传到回落目标，自定义回落站不要填 Cloudflare 域名，避免服务器被当作 CF 反代 IP 使用
+- 服务端和客户端命令都叫 `tsb`，不要在同一台 Linux 机器上同时安装两者，否则 `/usr/local/bin/tsb` 会互相覆盖
+- 上游 Tsubasa 与 Yamabiko 建仓不久且仍在高频迭代，握手尚未经外部安全审计
+
+## 自己编译
+
+需要 Go 1.24 及以上版本，在仓库根目录执行：
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=dev" -o tsb .
+```
+
+Releases 中附带 `sha256sums.txt` 可供校验下载文件。
+
+## 许可
+
+- 本仓库代码采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) 许可，具体条款见 `LICENSE`
+- 本仓库不包含上游代码；运行时按需下载的 `AFK-in-RL/tsubasa` 与 `AFK-in-RL/yamabiko` 二进制采用 PolyForm Noncommercial 1.0.0 许可，仅限非商业使用
