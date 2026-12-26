@@ -26,6 +26,9 @@ func usage() {
   tsb restart                  重启后台代理
   tsb status                   查看当前状态
   tsb test [--speed]           测出口 IP 与延迟（加 --speed 顺带跑 10MB 测速）
+  tsb setup                    一键配置第三方客户端（sing-box / Clash / v2rayN）
+  tsb setup <客户端> new [路径]     路径 1：零配置生成完整可用配置
+  tsb setup <客户端> patch [路径]   路径 2：备份并无损修改已有配置
   tsb guide                    打印 v2rayN / Clash Verge 分流与防回环配置
   tsb log                      查看最近运行日志
   tsb update                   更新官方 yamabiko 核心
@@ -277,11 +280,12 @@ func menu(st *State) {
   3. 启动代理（后台运行）
   4. 停止 / 重启代理
   5. 测出口与下载测速
-  6. 查看 v2rayN / Clash Verge 接入指引
-  7. 修改设置（端口 / 路径数 / hop / FEC）
-  8. 查看运行日志
-  9. 更新官方 yamabiko 核心
- 10. 卸载客户端（清理核心与配置）
+  6. 一键配置第三方客户端（sing-box / Clash / v2rayN）
+  7. 查看接入文字指引
+  8. 修改设置（端口 / 路径数 / hop / FEC）
+  9. 查看运行日志
+ 10. 更新官方 yamabiko 核心
+ 11. 卸载客户端（清理核心与配置）
   0. 退出
 `)
 		switch ask("请选择", "") {
@@ -313,15 +317,17 @@ func menu(st *State) {
 				fail("%v", err)
 			}
 		case "6":
-			printGuide(st)
+			menuSetupThirdParty(st)
 		case "7":
+			printGuide(st)
+		case "8":
 			menuSettings(st)
 			continue
-		case "8":
+		case "9":
 			hr()
 			fmt.Println(tailLog(40))
 			hr()
-		case "9":
+		case "10":
 			cur := coreVersion()
 			latest := ghLatest(yamabikoRepo)
 			if latest == "" {
@@ -341,7 +347,7 @@ func menu(st *State) {
 					}
 				}
 			}
-		case "10":
+		case "11":
 			done, err := uninstallClient(false)
 			if err != nil {
 				fail("卸载失败：%v", err)
@@ -474,6 +480,11 @@ func main() {
 	case "test":
 		withSpeed := len(args) >= 2 && (args[1] == "--speed" || args[1] == "-s")
 		if err := testProxy(st, withSpeed); err != nil {
+			fail("%v", err)
+			os.Exit(1)
+		}
+	case "setup":
+		if err := runSetupCLI(st, args[1:]); err != nil {
 			fail("%v", err)
 			os.Exit(1)
 		}

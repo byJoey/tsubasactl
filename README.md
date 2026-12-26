@@ -85,7 +85,8 @@ tsb                          # 打开交互菜单
 tsb add 'tsubasa://...'      # 添加单条链接或 base64/多行订阅地址
 tsb start                    # 后台启动，默认监听 127.0.0.1:1080 混合代理
 tsb test --speed             # 测出口 IP、首包延迟和 10 MB 单线程下载速度
-tsb guide                    # 打印带当前节点 IP 的 v2rayN 和 Clash 配置
+tsb setup                    # 一键配置第三方客户端（sing-box / Clash / v2rayN）
+tsb guide                    # 打印带当前节点 IP 的 v2rayN 和 Clash 文字配置
 tsb stop                     # 停止后台代理
 tsb update                   # 更新官方 yamabiko 核心
 tsb uninstall                # 彻底卸载客户端、核心与配置
@@ -93,13 +94,24 @@ tsb uninstall                # 彻底卸载客户端、核心与配置
 
 首次启动会自动拉取对应系统的官方 `yamabiko` 二进制。节点、日志、配置和核心都放在用户主目录下的 `.tsubasa-cli`，可通过环境变量 `TSUBASA_CLI_HOME` 修改。
 
-## 配合 v2rayN 或 Clash Verge 做分流
+## 一键配置第三方客户端（sing-box / Clash / v2rayN）
 
-`tsb` 只在本地 `127.0.0.1:1080` 提供 SOCKS5 和 HTTP 混合代理，本身不做分流。配合 v2rayN、Clash Verge 或 Shadowrocket 使用时，在路由规则最顶部把你的 Tsubasa 服务器 IP 设为 `direct` 直连。
+`tsb` 只在本地 `127.0.0.1:1080` 提供 SOCKS5 和 HTTP 混合代理，本身不做分流。现在可以直接用 `tsb setup` 给 **sing-box**、**Clash / Clash Verge / mihomo** 和 **v2rayN** 做一键配置，每款都支持两条路径：
 
-如果开启了 TUN 模式，光加一条 `direct` 规则还不够，系统路由仍会把发往服务器的 UDP 吸进虚拟网卡，在 `gvisor` 用户态栈下容易掉包并拉高 CPU，把吞吐卡在 300 Mbps 左右。开 TUN 时还需要把服务器 IP 加进 TUN 的路由排除地址，v2rayN 填 `route_exclude_address`，mihomo 填 `route-exclude-address`，写成 `<服务器IP>/32`，并把 TUN 协议栈切到 `system`。追求最高速度也可以直接用系统代理模式不开 TUN。
+- **路径 1（`new` 零配置生成）**：从零生成可直接导入或运行的完整配置，自动写入本地 SOCKS5 出站、顶部服务器 IP 防回环直连、国内直连分流以及 TUN `system` 协议栈和 `route_exclude_address`
+- **路径 2（`patch` 修改已有配置）**：自动备份原文件为 `.bak-<时间戳>`，再幂等注入 Tsubasa 节点、顶部防回环直连规则，并把已有 TUN 入站的 `stack` 改为 `system`、补进 `<服务器IP>/32` 排除地址；重复执行不会产生重复条目
 
-执行 `tsb guide` 可以直接拿到带当前节点 IP 的完整配置片段；临时排查也可以先关掉本机其他 TUN 代理再启动。
+```sh
+tsb setup                              # 交互选择客户端与路径
+tsb setup singbox new                  # 零配置生成 sing-box JSON
+tsb setup singbox patch /path/cfg.json # 备份并修改已有 sing-box JSON
+tsb setup clash new                    # 零配置生成 Clash / mihomo YAML
+tsb setup clash patch /path/prof.yaml  # 备份并修改已有 Clash YAML
+tsb setup v2rayn new                   # 零配置导出 v2rayN 节点链接、规则集与自定义配置
+tsb setup v2rayn patch                 # 自动定位并修改本机 v2rayN（先退出 v2rayN 防覆盖）
+```
+
+如果手动配置 TUN 模式，记得在规则最顶部把服务器 IP 设为 `direct`，并把 `<服务器IP>/32` 加进 TUN 路由排除地址（v2rayN 填 `route_exclude_address`，mihomo 填 `route-exclude-address`），协议栈切到 `system`，否则高频 UDP 绕进 `gvisor` 虚拟网卡容易掉包并拉高 CPU，把吞吐卡在 300 Mbps 左右。执行 `tsb guide` 仍可随时打印纯文字配置片段。
 
 ## 实测范围与已知限制
 
