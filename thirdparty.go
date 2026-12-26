@@ -140,15 +140,30 @@ func generateSingboxConfig(ct clientTarget) map[string]any {
 	}
 	rules = append(rules,
 		map[string]any{"ip_is_private": true, "outbound": "direct"},
-		map[string]any{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
+		map[string]any{"rule_set": []string{"geosite-ads"}, "action": "reject"},
+		map[string]any{"rule_set": []string{"geosite-ai"}, "outbound": "AI 服务"},
+		map[string]any{"rule_set": []string{"geosite-youtube", "geosite-google"}, "outbound": "Google / YouTube"},
+		map[string]any{"rule_set": []string{"geosite-telegram", "geoip-telegram"}, "outbound": "Telegram"},
+		map[string]any{"rule_set": []string{"geosite-github"}, "outbound": "GitHub"},
+		map[string]any{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "国内直连"},
 	)
+
+	srs := func(tag, kind, name string) map[string]any {
+		return map[string]any{
+			"tag":             tag,
+			"type":            "remote",
+			"format":          "binary",
+			"url":             fmt.Sprintf("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/%s/%s.srs", kind, name),
+			"download_detour": "节点选择",
+		}
+	}
 
 	return map[string]any{
 		"log": map[string]any{"level": "warn", "timestamp": true},
 		"dns": map[string]any{
 			"servers": []any{
 				map[string]any{"tag": "dns-direct", "type": "udp", "server": "223.5.5.5"},
-				map[string]any{"tag": "dns-proxy", "type": "https", "server": "1.1.1.1", "detour": ct.ProxyTag},
+				map[string]any{"tag": "dns-proxy", "type": "https", "server": "1.1.1.1", "detour": "节点选择"},
 			},
 			"rules": []any{
 				map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"},
@@ -165,6 +180,13 @@ func generateSingboxConfig(ct clientTarget) map[string]any {
 			tunIn,
 		},
 		"outbounds": []any{
+			map[string]any{"type": "selector", "tag": "节点选择", "outbounds": []string{ct.ProxyTag, "direct"}, "default": ct.ProxyTag},
+			map[string]any{"type": "selector", "tag": "AI 服务", "outbounds": []string{"节点选择", ct.ProxyTag, "direct"}, "default": "节点选择"},
+			map[string]any{"type": "selector", "tag": "Google / YouTube", "outbounds": []string{"节点选择", ct.ProxyTag, "direct"}, "default": "节点选择"},
+			map[string]any{"type": "selector", "tag": "Telegram", "outbounds": []string{"节点选择", ct.ProxyTag, "direct"}, "default": "节点选择"},
+			map[string]any{"type": "selector", "tag": "GitHub", "outbounds": []string{"节点选择", ct.ProxyTag, "direct"}, "default": "节点选择"},
+			map[string]any{"type": "selector", "tag": "国内直连", "outbounds": []string{"direct", "节点选择"}, "default": "direct"},
+			map[string]any{"type": "selector", "tag": "漏网之鱼", "outbounds": []string{"节点选择", "direct"}, "default": "节点选择"},
 			map[string]any{
 				"type":        "socks",
 				"tag":         ct.ProxyTag,
@@ -178,26 +200,21 @@ func generateSingboxConfig(ct clientTarget) map[string]any {
 			},
 		},
 		"route": map[string]any{
-			"auto_detect_interface": true,
+			"auto_detect_interface":   true,
 			"default_domain_resolver": "dns-direct",
-			"rules": rules,
+			"rules":                   rules,
 			"rule_set": []any{
-				map[string]any{
-					"tag":             "geosite-cn",
-					"type":            "remote",
-					"format":          "binary",
-					"url":             "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
-					"download_detour": ct.ProxyTag,
-				},
-				map[string]any{
-					"tag":             "geoip-cn",
-					"type":            "remote",
-					"format":          "binary",
-					"url":             "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
-					"download_detour": ct.ProxyTag,
-				},
+				srs("geosite-ads", "geosite", "category-ads-all"),
+				srs("geosite-ai", "geosite", "category-ai-!cn"),
+				srs("geosite-google", "geosite", "google"),
+				srs("geosite-youtube", "geosite", "youtube"),
+				srs("geosite-telegram", "geosite", "telegram"),
+				srs("geoip-telegram", "geoip", "telegram"),
+				srs("geosite-github", "geosite", "github"),
+				srs("geosite-cn", "geosite", "cn"),
+				srs("geoip-cn", "geoip", "cn"),
 			},
-			"final": ct.ProxyTag,
+			"final": "漏网之鱼",
 		},
 	}
 }
@@ -414,7 +431,8 @@ func setupSingboxPatch(ct clientTarget, path string) (string, []string, error) {
 
 func generateClashYAML(ct clientTarget) string {
 	var b strings.Builder
-	b.WriteString("# 由 tsubasactl 自动生成，可直接导入 Clash Verge / mihomo / FlClash\n")
+	qTag := strconv.Quote(ct.ProxyTag)
+	b.WriteString("# 由 tsubasactl 自动生成的基础分流模板，可直接导入 Clash Verge / mihomo / FlClash\n")
 	b.WriteString("mixed-port: 7897\n")
 	b.WriteString("allow-lan: false\n")
 	b.WriteString("mode: rule\n")
@@ -430,9 +448,12 @@ func generateClashYAML(ct clientTarget) string {
 	if ct.SrvDomain != "" {
 		fmt.Fprintf(&b, "    - %s\n", strconv.Quote(ct.SrvDomain))
 	}
-	b.WriteString("  nameserver:\n")
+	b.WriteString("  default-nameserver:\n")
 	b.WriteString("    - 223.5.5.5\n")
 	b.WriteString("    - 119.29.29.29\n")
+	b.WriteString("  nameserver:\n")
+	b.WriteString("    - https://doh.pub/dns-query\n")
+	b.WriteString("    - https://dns.alidns.com/dns-query\n")
 	b.WriteString("  fallback:\n")
 	b.WriteString("    - https://1.1.1.1/dns-query\n")
 	b.WriteString("    - https://8.8.8.8/dns-query\n\n")
@@ -451,23 +472,51 @@ func generateClashYAML(ct clientTarget) string {
 	}
 	b.WriteString("\nproxies:\n")
 	fmt.Fprintf(&b, "  - {name: %s, type: socks5, server: %s, port: %d, udp: true}\n\n",
-		strconv.Quote(ct.ProxyTag), ct.SocksHost, ct.SocksPort)
+		qTag, ct.SocksHost, ct.SocksPort)
 	b.WriteString("proxy-groups:\n")
-	b.WriteString("  - name: PROXY\n")
-	b.WriteString("    type: select\n")
-	b.WriteString("    proxies:\n")
-	fmt.Fprintf(&b, "      - %s\n", strconv.Quote(ct.ProxyTag))
-	b.WriteString("      - DIRECT\n\n")
-	b.WriteString("rules:\n")
+	fmt.Fprintf(&b, "  - name: 节点选择\n    type: select\n    proxies:\n      - %s\n      - DIRECT\n", qTag)
+	fmt.Fprintf(&b, "  - name: AI 服务\n    type: select\n    proxies:\n      - 节点选择\n      - %s\n      - DIRECT\n", qTag)
+	fmt.Fprintf(&b, "  - name: Google / YouTube\n    type: select\n    proxies:\n      - 节点选择\n      - %s\n      - DIRECT\n", qTag)
+	fmt.Fprintf(&b, "  - name: Telegram\n    type: select\n    proxies:\n      - 节点选择\n      - %s\n      - DIRECT\n", qTag)
+	fmt.Fprintf(&b, "  - name: GitHub\n    type: select\n    proxies:\n      - 节点选择\n      - %s\n      - DIRECT\n", qTag)
+	b.WriteString("  - name: 广告拦截\n    type: select\n    proxies:\n      - REJECT\n      - DIRECT\n")
+	b.WriteString("  - name: 国内直连\n    type: select\n    proxies:\n      - DIRECT\n      - 节点选择\n")
+	b.WriteString("  - name: 漏网之鱼\n    type: select\n    proxies:\n      - 节点选择\n      - DIRECT\n\n")
+
+	b.WriteString("rule-providers:\n")
+	mrs := func(name, behavior, kind, file string) {
+		fmt.Fprintf(&b, "  %s:\n    type: http\n    behavior: %s\n    format: mrs\n    url: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/%s/%s.mrs\n    path: ./ruleset/%s.mrs\n    interval: 86400\n",
+			name, behavior, kind, file, name)
+	}
+	mrs("ads", "domain", "geosite", "category-ads-all")
+	mrs("ai", "domain", "geosite", "category-ai-!cn")
+	mrs("google", "domain", "geosite", "google")
+	mrs("youtube", "domain", "geosite", "youtube")
+	mrs("telegram-domain", "domain", "geosite", "telegram")
+	mrs("telegram-ip", "ipcidr", "geoip", "telegram")
+	mrs("github", "domain", "geosite", "github")
+	mrs("cn-domain", "domain", "geosite", "cn")
+	mrs("cn-ip", "ipcidr", "geoip", "cn")
+
+	b.WriteString("\nrules:\n")
 	for _, c := range ct.SrvCIDRs {
 		fmt.Fprintf(&b, "  - IP-CIDR,%s,DIRECT,no-resolve\n", c)
 	}
 	if ct.SrvDomain != "" {
 		fmt.Fprintf(&b, "  - DOMAIN,%s,DIRECT\n", ct.SrvDomain)
 	}
+	b.WriteString("  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n")
 	b.WriteString("  - GEOIP,PRIVATE,DIRECT,no-resolve\n")
-	b.WriteString("  - GEOIP,CN,DIRECT\n")
-	b.WriteString("  - MATCH,PROXY\n")
+	b.WriteString("  - RULE-SET,ads,广告拦截\n")
+	b.WriteString("  - RULE-SET,ai,AI 服务\n")
+	b.WriteString("  - RULE-SET,youtube,Google / YouTube\n")
+	b.WriteString("  - RULE-SET,google,Google / YouTube\n")
+	b.WriteString("  - RULE-SET,telegram-domain,Telegram\n")
+	b.WriteString("  - RULE-SET,telegram-ip,Telegram,no-resolve\n")
+	b.WriteString("  - RULE-SET,github,GitHub\n")
+	b.WriteString("  - RULE-SET,cn-domain,国内直连\n")
+	b.WriteString("  - RULE-SET,cn-ip,国内直连,no-resolve\n")
+	b.WriteString("  - MATCH,漏网之鱼\n")
 	return b.String()
 }
 
@@ -722,29 +771,66 @@ func generateV2rayNRules(ct clientTarget) []any {
 	}
 	rules = append(rules,
 		map[string]any{
+			"Id":          "tsubasactl-ads",
+			"Remarks":     "广告与跟踪拦截",
+			"Enabled":     true,
+			"OutboundTag": "block",
+			"Domain":      []string{"geosite:category-ads-all"},
+		},
+		map[string]any{
 			"Id":          "tsubasactl-private",
-			"Remarks":     "局域网直连",
+			"Remarks":     "局域网与私有地址直连",
 			"Enabled":     true,
 			"OutboundTag": "direct",
+			"Domain":      []string{"geosite:private"},
 			"Ip":          []string{"geoip:private"},
 		},
 		map[string]any{
+			"Id":          "tsubasactl-ai",
+			"Remarks":     "AI服务走代理",
+			"Enabled":     true,
+			"OutboundTag": "proxy",
+			"Domain":      []string{"geosite:category-ai-!cn", "geosite:openai", "geosite:anthropic"},
+		},
+		map[string]any{
+			"Id":          "tsubasactl-google",
+			"Remarks":     "Google与YouTube走代理",
+			"Enabled":     true,
+			"OutboundTag": "proxy",
+			"Domain":      []string{"geosite:google", "geosite:youtube"},
+		},
+		map[string]any{
+			"Id":          "tsubasactl-telegram",
+			"Remarks":     "Telegram走代理",
+			"Enabled":     true,
+			"OutboundTag": "proxy",
+			"Domain":      []string{"geosite:telegram"},
+			"Ip":          []string{"geoip:telegram"},
+		},
+		map[string]any{
+			"Id":          "tsubasactl-github",
+			"Remarks":     "GitHub与境外常用走代理",
+			"Enabled":     true,
+			"OutboundTag": "proxy",
+			"Domain":      []string{"geosite:github", "geosite:geolocation-!cn"},
+		},
+		map[string]any{
 			"Id":          "tsubasactl-cn-domain",
-			"Remarks":     "大陆域名直连",
+			"Remarks":     "国内域名直连",
 			"Enabled":     true,
 			"OutboundTag": "direct",
-			"Domain":      []string{"geosite:cn"},
+			"Domain":      []string{"geosite:cn", "geosite:apple-cn", "geosite:google-cn"},
 		},
 		map[string]any{
 			"Id":          "tsubasactl-cn-ip",
-			"Remarks":     "大陆IP直连",
+			"Remarks":     "国内IP直连",
 			"Enabled":     true,
 			"OutboundTag": "direct",
 			"Ip":          []string{"geoip:cn"},
 		},
 		map[string]any{
 			"Id":          "tsubasactl-final",
-			"Remarks":     "其余流量走代理",
+			"Remarks":     "漏网之鱼走代理",
 			"Enabled":     true,
 			"OutboundTag": "proxy",
 			"Port":        "0-65535",
