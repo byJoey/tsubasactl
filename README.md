@@ -22,21 +22,37 @@ wget -qO- https://github.com/byJoey/tsubasactl/releases/latest/download/server.s
 装完后会输出 `tsubasa://` 分享链接以及 `yamabiko.toml` 的代理模式和全局 TUN 模式两套配置模板，一并存放在权限为 `0600` 的 `/etc/tsubasa/client.txt`。同时脚本会安装到 `/usr/local/bin/tsb`，平时直接敲命令管理：
 
 ```sh
-tsb              # 打开管理菜单
-tsb info         # 重新查看分享链接和客户端配置
-tsb port         # 修改端口或切换单多端口模式
-tsb mode         # 切换伪装模式与出口限速
-tsb reset        # 重置密码
-tsb update       # 更新 tsubasa-tun
-tsb log          # 查看日志
-tsb uninstall    # 彻底卸载并清理防火墙规则
+tsb                        # 打开管理菜单
+tsb info                   # 重新查看分享链接和客户端配置
+tsb port                   # 修改端口或切换单多端口模式
+tsb mode                   # 切换伪装模式、出口限速与尾包修复
+tsb tail-repair on|off     # 一键开关尾包修复（关闭可省近两成中小包流量）
+tsb route                  # 服务端出站分流（WARP / 落地代理 / 规则 / 开关）
+tsb route on|off           # 一键开启 / 关闭服务端分流（关闭即零开销）
+tsb reset                  # 重置密码
+tsb update                 # 更新 tsubasa-tun 与分流组件
+tsb log                    # 查看日志
+tsb uninstall              # 彻底卸载并清理防火墙与分流规则
 ```
 
-非交互安装需要把环境变量写在管道右侧 `sh` 前面。`TSUBASA_LOOK` 可选 `quic` 或 `obfs`，`TSUBASA_MODE` 可选 `direct` 或 `mapped`，`TSUBASA_TCP_PORT=` 留空表示不启用 TCP 回退：
+非交互安装需要把环境变量写在管道右侧 `sh` 前面。`TSUBASA_LOOK` 可选 `quic` 或 `obfs`，`TSUBASA_MODE` 可选 `direct` 或 `mapped`，`TSUBASA_TAIL_REPAIR` 填 `0` 可关闭尾包修复省流量，`TSUBASA_TCP_PORT=` 留空表示不启用 TCP 回退：
 
 ```sh
 curl -fsSL https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh | \
   TSUBASA_LOOK=quic TSUBASA_PORT=25000 TSUBASA_MODE=direct TSUBASA_TCP_PORT= sh -s -- install
+```
+
+### 服务端出站分流与尾包修复开关
+
+- **尾包修复开关（`tsb tail-repair off` / `on`）**：`tsubasa-tun 312.25+` 默认开启 `tail-repair` 给短突发末尾预发修复包换更低尾延迟；小流量 VPS 执行 `tsb tail-repair off` 可一键关闭，实测能省下近两成中小包冗余流量
+- **服务端出站分流（`tsb route`）**：不开启分流时不下载额外组件、不跑任何常驻进程、不写一条规则，零开销；开启后按需拉取独立 `sing-box` 与 MetaCubeX `.srs` 规则集，通过 `tsubasa-tun` 专属系统组透明接管出站 TCP，支持一键注册免费 Cloudflare WARP、粘贴导入 14 种代理链接（`vless`/`vmess`/`trojan`/`ss`/`hysteria2`/`tuic`/`anytls`/`wireguard`/`socks5`/`http`、`IP:端口:用户:密码` 及 JSON）以及 AI、Google、流媒体等常用分流预设
+- **一键关闭分流（`tsb route off`）**：立即清空全部 `TSUBASA_ROUTE` 防火墙转发规则并停掉独立 `tsubasa-route` 服务，保留已配好的 WARP、落地和规则配置，随时可 `tsb route on` 重新开启
+
+```sh
+tsb route warp                          # 一键注册免费 Cloudflare WARP
+tsb route rule preset ai warp           # 把 AI 相关域名分流到 WARP
+tsb route on                            # 开启服务端分流
+tsb route off                           # 关闭服务端分流（清规则停服务，保留配置）
 ```
 
 ### 安装脚本会做什么

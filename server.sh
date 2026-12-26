@@ -11,9 +11,12 @@ META_FILE="$CONF_DIR/meta.env"
 INFO_FILE="$CONF_DIR/client.txt"
 BIN_PATH="/usr/local/bin/tsubasa-tun"
 CTL_PATH="/usr/local/bin/tsb"
+ROUTE_BIN="/usr/local/libexec/tsubasa-route"
 SVC_NAME="tsubasa-tun"
+TSB_GROUP="tsubasa"
 TS_REPO="AFK-in-RL/tsubasa"
-SCRIPT_URL="https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh"
+RELEASE_BASE="https://github.com/byJoey/tsubasactl/releases/latest/download"
+SCRIPT_URL="${RELEASE_BASE}/server.sh"
 FW_TAG="tsubasa-allow"
 
 # 经实测同时满足国内可直连、HTTP/3 QUIC、X25519MLKEM768 混合密钥交换且 ConnID >= 8 的回落站
@@ -194,11 +197,13 @@ load_meta() {
 	TS_TCP_PORT=""
 	TS_TCP_PUB_PORT=""
 	TS_MAX_RATE=""
+	TS_TAIL_REPAIR="1"
 	if [ -f "$META_FILE" ]; then
 		# shellcheck disable=SC1090
 		. "$META_FILE"
 	fi
 	[ -n "$TS_LOOK" ] || TS_LOOK="obfs"
+	[ -n "$TS_TAIL_REPAIR" ] || TS_TAIL_REPAIR="1"
 }
 
 save_meta() {
@@ -218,6 +223,7 @@ TS_LOOK_SITE='$TS_LOOK_SITE'
 TS_TCP_PORT='$TS_TCP_PORT'
 TS_TCP_PUB_PORT='$TS_TCP_PUB_PORT'
 TS_MAX_RATE='$TS_MAX_RATE'
+TS_TAIL_REPAIR='$TS_TAIL_REPAIR'
 EOF
 	chmod 600 "$META_FILE.tmp"
 	mv "$META_FILE.tmp" "$META_FILE"
@@ -478,7 +484,19 @@ install_self() {
 }
 
 # ── 服务管理 ──────────────────────────────────────────
+ensure_tsb_group() {
+	if have getent && getent group "$TSB_GROUP" >/dev/null 2>&1; then
+		return 0
+	fi
+	if have groupadd; then
+		groupadd -r "$TSB_GROUP" >/dev/null 2>&1 || true
+	elif have addgroup; then
+		addgroup -S "$TSB_GROUP" >/dev/null 2>&1 || true
+	fi
+}
+
 write_service() {
+	ensure_tsb_group
 	if [ "$INIT_SYS" = "systemd" ]; then
 		cat > "/etc/systemd/system/${SVC_NAME}.service" <<EOF
 [Unit]
@@ -487,6 +505,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Group=${TSB_GROUP}
 ExecStart=${BIN_PATH} -config ${CONF_FILE}
 Restart=on-failure
 RestartSec=3
@@ -745,6 +764,9 @@ write_config() {
 		fi
 		if [ -n "$TS_MAX_RATE" ]; then
 			printf 'max-rate = "%s"\n' "$TS_MAX_RATE"
+		fi
+		if [ "$TS_TAIL_REPAIR" = "0" ]; then
+			printf 'tail-repair = false\n'
 		fi
 		printf 'password = "%s"\n' "$TS_PASSWORD"
 	} > "$CONF_FILE.tmp"
@@ -1077,6 +1099,12 @@ do_install() {
 	if [ -n "${TSUBASA_MAX_RATE+x}" ]; then
 		TS_MAX_RATE="$TSUBASA_MAX_RATE"
 	fi
+	if [ -n "${TSUBASA_TAIL_REPAIR+x}" ]; then
+		case "$TSUBASA_TAIL_REPAIR" in
+			0|off|OFF|false|FALSE|no|NO) TS_TAIL_REPAIR="0" ;;
+			*) TS_TAIL_REPAIR="1" ;;
+		esac
+	fi
 	if [ -n "${TSUBASA_PASSWORD:-}" ]; then
 		TS_PASSWORD="$TSUBASA_PASSWORD"
 	else
@@ -1130,10 +1158,89 @@ do_tune_mode() {
 		[ "$_mr" = "0" ] && _mr=""
 		TS_MAX_RATE="$_mr"
 	fi
+	if [ -n "${TSUBASA_TAIL_REPAIR+x}" ]; then
+		case "$TSUBASA_TAIL_REPAIR" in
+			0|off|OFF|false|FALSE|no|NO) TS_TAIL_REPAIR="0" ;;
+			*) TS_TAIL_REPAIR="1" ;;
+		esac
+	else
+		_tr_def="y"
+		[ "$TS_TAIL_REPAIR" = "0" ] && _tr_def="n"
+		info "尾包修复 tail-repair：开启更稳更低尾延迟，关闭可砍掉近两成中小包冗余流量（312.25+ 支持）"
+		if confirm "开启尾包修复 tail-repair？" "$_tr_def"; then
+			TS_TAIL_REPAIR="1"
+		else
+			TS_TAIL_REPAIR="0"
+		fi
+	fi
 	[ -n "$TS_TCP_PORT" ] && fw_open_tcp "$TS_TCP_PORT"
 	apply_service
-	ok "伪装模式与限速已更新"
+	ok "伪装模式、限速与尾包修复设置已更新"
 	show_info
+}
+
+do_tail_repair() {
+	load_meta
+	[ -n "$TS_PORT" ] || { warn "还没安装 Tsubasa"; return 0; }
+	_arg=${1:-}
+	case "$_arg" in
+		on|ON|1|true|TRUE|enable) TS_TAIL_REPAIR="1" ;;
+		off|OFF|0|false|FALSE|disable) TS_TAIL_REPAIR="0" ;;
+		toggle)
+			if [ "$TS_TAIL_REPAIR" = "0" ]; then TS_TAIL_REPAIR="1"; else TS_TAIL_REPAIR="0"; fi
+			;;
+		"")
+			_cur_txt="开启"
+			[ "$TS_TAIL_REPAIR" = "0" ] && _cur_txt="关闭"
+			info "当前尾包修复（tail-repair）：${_cur_txt}"
+			info "开启：网页尾延迟更低，抗丢包更强；关闭：中小请求流量可省近两成"
+			_tr_def="n"
+			[ "$TS_TAIL_REPAIR" = "0" ] && _tr_def="y"
+			if confirm "是否切换为$([ "$TS_TAIL_REPAIR" = "0" ] && printf '开启' || printf '关闭')？" "$_tr_def"; then
+				if [ "$TS_TAIL_REPAIR" = "0" ]; then TS_TAIL_REPAIR="1"; else TS_TAIL_REPAIR="0"; fi
+			else
+				return 0
+			fi
+			;;
+		*)
+			die "用法：tsb tail-repair [on|off|toggle]"
+			;;
+	esac
+	apply_service
+	if [ "$TS_TAIL_REPAIR" = "0" ]; then
+		ok "尾包修复（tail-repair）已关闭，已进入省流量模式"
+	else
+		ok "尾包修复（tail-repair）已开启"
+	fi
+}
+
+ensure_route_helper() {
+	if [ -n "${TSUBASA_ROUTE_BIN:-}" ] && [ -x "$TSUBASA_ROUTE_BIN" ]; then
+		mkdir -p "$(dirname "$ROUTE_BIN")"
+		cp -f "$TSUBASA_ROUTE_BIN" "$ROUTE_BIN.tmp"
+		chmod 755 "$ROUTE_BIN.tmp"
+		mv -f "$ROUTE_BIN.tmp" "$ROUTE_BIN"
+		return 0
+	fi
+	if [ -x "$ROUTE_BIN" ] && [ -z "${TSUBASA_ROUTE_UPDATE:-}" ]; then
+		return 0
+	fi
+	ensure_tools
+	_url="${RELEASE_BASE}/tsb-linux-${ARCH}"
+	info "下载服务端分流管理组件 tsb-linux-${ARCH}..."
+	mkdir -p "$(dirname "$ROUTE_BIN")"
+	if ! http_download "$_url" "$ROUTE_BIN.tmp"; then
+		rm -f "$ROUTE_BIN.tmp"
+		die "下载分流组件失败：$_url"
+	fi
+	chmod 755 "$ROUTE_BIN.tmp"
+	mv -f "$ROUTE_BIN.tmp" "$ROUTE_BIN"
+	ok "分流管理组件已就绪"
+}
+
+do_route() {
+	ensure_route_helper
+	"$ROUTE_BIN" server-route "$@"
 }
 
 do_reset_password() {
@@ -1168,13 +1275,20 @@ do_update() {
 		fi
 	fi
 	rm -f "$BIN_PATH.old"
+	if [ -x "$ROUTE_BIN" ]; then
+		TSUBASA_ROUTE_UPDATE=1 ensure_route_helper || true
+	fi
 	ok "tsubasa-tun 已更新到 $_latest"
 }
 
 do_uninstall() {
 	if [ -z "${TSUBASA_YES:-}" ]; then
-		confirm "确定彻底卸载 Tsubasa，删掉服务、配置、二进制和防火墙标记规则？" n || return 0
+		confirm "确定彻底卸载 Tsubasa，删掉服务、分流组件、配置、二进制和防火墙标记规则？" n || return 0
 	fi
+	if [ -x "$ROUTE_BIN" ]; then
+		"$ROUTE_BIN" server-route uninstall || true
+	fi
+	rm -f "$ROUTE_BIN" "$ROUTE_BIN.tmp" "/usr/local/libexec/tsubasa-sb" "/usr/local/libexec/tsubasa-sb.old"
 	svc_disable
 	rm -f "/etc/systemd/system/${SVC_NAME}.service" "/etc/init.d/${SVC_NAME}" "/var/log/${SVC_NAME}.log"
 	if [ "$INIT_SYS" = "systemd" ]; then
@@ -1211,8 +1325,16 @@ status_line() {
 	if [ -n "$TS_PORT" ]; then
 		_m="$TS_LOOK"
 		[ "$TS_LOOK" = "quic" ] && _m="quic (${TS_LOOK_SITE})"
+		_tr_st="开启"
+		[ "$TS_TAIL_REPAIR" = "0" ] && _tr_st="关闭（省流量）"
 		printf '  伪装: %s   监听: UDP %s%s\n' "$_m" "$(listen_spec | tr -d ':')" "${TS_TCP_PORT:+ + TCP $TS_TCP_PORT}"
-		printf '  外网端口: %s   网段: %s   限速: %s\n' "$TS_PUB_PORT" "$TS_TUN_ADDR" "${TS_MAX_RATE:-不限}"
+		printf '  外网端口: %s   网段: %s   限速: %s   尾包修复: %s\n' "$TS_PUB_PORT" "$TS_TUN_ADDR" "${TS_MAX_RATE:-不限}" "$_tr_st"
+	fi
+	if [ -x "$ROUTE_BIN" ]; then
+		_rt_st=$("$ROUTE_BIN" server-route status-line 2>/dev/null || printf '关闭')
+		printf '  出站分流: %s\n' "$_rt_st"
+	else
+		printf '  出站分流: 关闭（未配置，零额外开销）\n'
 	fi
 }
 
@@ -1225,11 +1347,13 @@ menu() {
   1. 安装 / 重新安装 Tsubasa
   2. 查看分享链接与 Yamabiko 配置
   3. 修改端口
-  4. 切换伪装模式（quic 偷站 / obfs）与限速
-  5. 重置密码
-  6. 更新 tsubasa-tun
-  7. 服务：重启 / 停止 / 启动 / 日志
-  8. 彻底卸载
+  4. 切换伪装模式、限速与尾包修复
+  5. 服务端出站分流（WARP / 落地代理 / 规则 / 开关）
+  6. 开关尾包修复（tail-repair，关闭可省流量）
+  7. 重置密码
+  8. 更新 tsubasa-tun
+  9. 服务：重启 / 停止 / 启动 / 日志
+  10. 彻底卸载
   0. 退出
 EOF
 		_pick=$(ask "请选择" "")
@@ -1238,10 +1362,12 @@ EOF
 			2) show_info ;;
 			3) do_change_port ;;
 			4) do_tune_mode ;;
-			5) do_reset_password ;;
-			6) do_update ;;
-			7) do_svc_menu ;;
-			8) do_uninstall; exit 0 ;;
+			5) do_route ;;
+			6) do_tail_repair ;;
+			7) do_reset_password ;;
+			8) do_update ;;
+			9) do_svc_menu ;;
+			10) do_uninstall; exit 0 ;;
 			0|q) exit 0 ;;
 			*) continue ;;
 		esac
@@ -1257,9 +1383,11 @@ Tsubasa 独立一键安装与管理脚本
   tsb install                安装 Tsubasa 服务端
   tsb info                   查看分享链接与 Yamabiko 配置
   tsb port                   修改监听端口
-  tsb mode                   切换伪装模式（quic 偷站 / obfs）与限速
+  tsb mode                   切换伪装模式、限速与尾包修复
+  tsb tail-repair [on|off]   一键开启 / 关闭尾包修复（关闭省中小包流量）
+  tsb route [子命令]         服务端出站分流（on|off|status|warp|out|rule|final）
   tsb reset                  重置密码
-  tsb update                 更新 tsubasa-tun
+  tsb update                 更新 tsubasa-tun 与分流组件
   tsb restart|stop|start|log
   tsb uninstall              彻底卸载
 
@@ -1271,6 +1399,7 @@ Tsubasa 独立一键安装与管理脚本
   TSUBASA_PUB_PORT=35000     mapped 模式下的外网 UDP 端口
   TSUBASA_TCP_PORT=443       可选：免证书 TCP 偷站回退端口（留空关闭）
   TSUBASA_MAX_RATE=100M      可选：服务端出口限速（小口子小鸡建议设置）
+  TSUBASA_TAIL_REPAIR=1|0    尾包修复开关（默认 1 开，填 0 关省流量）
   TSUBASA_PASSWORD=...       自定义密码
   TSUBASA_FORCE=1            已安装时直接覆盖
   TSUBASA_YES=1              卸载时跳过确认
@@ -1291,6 +1420,8 @@ main() {
 		info|links) show_info ;;
 		port) do_change_port ;;
 		mode|tune) do_tune_mode ;;
+		tail-repair|tailrepair|tr) shift; do_tail_repair "$@" ;;
+		route) shift; do_route "$@" ;;
 		reset) do_reset_password ;;
 		update) do_update ;;
 		restart|stop|start) svc_do "$1" && ok "已执行 $1" ;;

@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/byJoey/tsubasactl/srvroute"
 )
 
 var version = "dev"
@@ -174,7 +176,7 @@ func menuSettings(st *State) {
 			st.Settings.ListenAddr, st.Settings.Paths, st.Settings.Hop, st.Settings.FEC)
 		i := choose([]string{
 			"修改本地代理端口（默认 127.0.0.1:1080）",
-			"修改并发路径数 paths（默认 1，streams 模式下推荐单路起步）",
+			"修改并发路径数 paths（默认 1 省流量，312.25+ 晚高峰冲下载可设 2-4）",
 			"修改定期换源端口间隔 hop（默认 10m，填 0 关闭）",
 			"开关 FEC 前向纠错（默认开）",
 		}, 1)
@@ -369,6 +371,8 @@ func main() {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch args[0] {
+		case "server-route":
+			os.Exit(srvroute.Main(args[1:]))
 		case "-h", "--help", "help":
 			usage()
 			return

@@ -17,15 +17,16 @@ import (
 )
 
 type Node struct {
-	Name       string `json:"name"`
-	Server     string `json:"server"` // host:port
-	Password   string `json:"password"`
-	Transport  string `json:"transport,omitempty"`   // udp / tcp / faketcp / faketcp-auto
-	Obfs       bool   `json:"obfs,omitempty"`
-	ObfsPrefix string `json:"obfs_prefix,omitempty"` // tls / none
-	Look       string `json:"look,omitempty"`        // "" / quic / tls
-	SNI        string `json:"sni,omitempty"`
-	Via        string `json:"via,omitempty"`
+	Name       string   `json:"name"`
+	Server     string   `json:"server"` // host:port
+	Also       []string `json:"also,omitempty"`
+	Password   string   `json:"password"`
+	Transport  string   `json:"transport,omitempty"`   // udp / tcp / faketcp / faketcp-auto
+	Obfs       bool     `json:"obfs,omitempty"`
+	ObfsPrefix string   `json:"obfs_prefix,omitempty"` // tls / none
+	Look       string   `json:"look,omitempty"`        // "" / quic / tls
+	SNI        string   `json:"sni,omitempty"`
+	Via        string   `json:"via,omitempty"`
 }
 
 type Settings struct {
@@ -254,9 +255,18 @@ func ParseURI(raw string) (Node, error) {
 	if name == "" {
 		name = u.Host
 	}
+	var also []string
+	for _, a := range q["also"] {
+		for _, part := range strings.Split(a, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				also = append(also, part)
+			}
+		}
+	}
 	return Node{
 		Name:       name,
 		Server:     u.Host,
+		Also:       also,
 		Password:   pw,
 		Transport:  tp,
 		Obfs:       obfsOn,
@@ -347,8 +357,8 @@ func RenderYamabikoTOML(n Node, cfg Settings) string {
 	if tp != "udp" {
 		fmt.Fprintf(&b, "transport    = %s\n", strconv.Quote(tp))
 	}
-	// paths 与 hop 仅在 UDP 模式下有效，TCP 模式不写免得被 yamabiko 校验拒绝
-	if tp == "udp" {
+	// 312.25 起 udp、faketcp、faketcp-auto 均支持 paths；hop 仅在 udp 下写入
+	if tp == "udp" || tp == "faketcp" || tp == "faketcp-auto" {
 		paths := cfg.Paths
 		if paths < 1 {
 			paths = 1
@@ -357,7 +367,7 @@ func RenderYamabikoTOML(n Node, cfg Settings) string {
 			paths = 16
 		}
 		fmt.Fprintf(&b, "paths        = %d\n", paths)
-		if strings.TrimSpace(cfg.Hop) != "" {
+		if tp == "udp" && strings.TrimSpace(cfg.Hop) != "" {
 			fmt.Fprintf(&b, "hop          = %s\n", strconv.Quote(strings.TrimSpace(cfg.Hop)))
 		}
 	}
