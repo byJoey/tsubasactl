@@ -35,11 +35,11 @@ tsb log                    # 查看日志
 tsb uninstall              # 彻底卸载并清理防火墙与分流规则
 ```
 
-非交互安装需要把环境变量写在管道右侧 `sh` 前面。`TSUBASA_LOOK` 可选 `quic` 或 `obfs`，`TSUBASA_MODE` 可选 `direct` 或 `mapped`，`TSUBASA_TAIL_REPAIR` 填 `0` 可关闭尾包修复省流量，`TSUBASA_TCP_PORT=` 留空表示不启用 TCP 回退：
+非交互安装需要把环境变量写在管道右侧 `sh` 前面。`TSUBASA_LOOK` 可选 `quic` 或 `obfs`，`TSUBASA_MODE` 可选 `direct` 或 `mapped`，`TSUBASA_TAIL_REPAIR` 填 `0` 可关闭尾包修复省流量：
 
 ```sh
 curl -fsSL https://github.com/byJoey/tsubasactl/releases/latest/download/server.sh | \
-  TSUBASA_LOOK=quic TSUBASA_PORT=25000 TSUBASA_MODE=direct TSUBASA_TCP_PORT= sh -s -- install
+  TSUBASA_LOOK=quic TSUBASA_PORT=25000 TSUBASA_MODE=direct sh -s -- install
 ```
 
 ### 服务端出站分流与尾包修复开关
@@ -59,10 +59,9 @@ tsb route off                           # 关闭服务端分流（清规则停�
 
 - 生成 `/etc/tsubasa/exit.toml`，开启 `streams`、`fec`、`gateway` 和 `multi`
 - 默认开启 `look = "quic"`，从内置的 6 个非 Cloudflare HTTP/3 目标站中随机挑一个做回落；链路 MTU 偏小或不希望依赖外部回落站时可切回 `obfs`
-- `quic` 模式下可在安装时或通过 `TSUBASA_TCP_PORT` 开启免证书 `tcp-listen`，作为 UDP 被彻底阻断时的回退
 - 独享公网且端口大于等于 `1024` 时自动监听连续 8 个 UDP 端口，客户端填首端口即可多路选优；小于 `1024` 的端口或 NAT 映射端口自动走单端口，避免占用相邻系统端口
 - 自动避开宿主机已占用的 `10.9.x.1/24` 网段
-- 自动在 `ufw`、`firewalld` 或 `iptables` 中放行所需端口；云厂商后台安全组仍需手动放行安装完成时显示的全部 UDP 端口以及可选的 TCP 回退端口
+- 自动在 `ufw`、`firewalld` 或 `iptables` 中放行所需端口；云厂商后台安全组仍需手动放行安装完成时显示的全部 UDP 端口
 
 ## 客户端安装与使用
 
@@ -124,7 +123,7 @@ tsb setup v2rayn patch                 # 自动定位并修改本机 v2rayN（�
 - 纯 IPv6 机器做出口连不上 IPv4 目标和 Yamabiko 默认的 IPv4 DNS
 - `tsb` 暂不支持经由中继链 `via=` 的节点
 - `tsubasa-tun` 经宿主机内核 NAT 出网，流转发默认只拦回环和链路本地地址，不拦 `10.0.0.0/8` 等私有网段，也不做 BT 拦截
-- `look = "quic"` 与免证书 TCP 回退对陌生流量不校验 SNI 直接透传到回落目标，自定义回落站不要填 Cloudflare 域名，避免服务器被当作 CF 反代 IP 使用
+- `look = "quic"` 对陌生流量不校验 SNI 直接透传到回落目标，自定义回落站不要填 Cloudflare 域名，避免服务器被当作 CF 反代 IP 使用
 - 服务端和客户端命令都叫 `tsb`，不要在同一台 Linux 机器上同时安装两者，否则 `/usr/local/bin/tsb` 会互相覆盖
 - 上游 Tsubasa 与 Yamabiko 建仓不久且仍在高频迭代，握手尚未经外部安全审计
 

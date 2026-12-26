@@ -194,8 +194,6 @@ load_meta() {
 	TS_IP6=""
 	TS_LOOK="quic"
 	TS_LOOK_SITE=""
-	TS_TCP_PORT=""
-	TS_TCP_PUB_PORT=""
 	TS_MAX_RATE=""
 	TS_TAIL_REPAIR="1"
 	if [ -f "$META_FILE" ]; then
@@ -220,8 +218,6 @@ TS_IP4='$TS_IP4'
 TS_IP6='$TS_IP6'
 TS_LOOK='$TS_LOOK'
 TS_LOOK_SITE='$TS_LOOK_SITE'
-TS_TCP_PORT='$TS_TCP_PORT'
-TS_TCP_PUB_PORT='$TS_TCP_PUB_PORT'
 TS_MAX_RATE='$TS_MAX_RATE'
 TS_TAIL_REPAIR='$TS_TAIL_REPAIR'
 EOF
@@ -495,6 +491,30 @@ ensure_tsb_group() {
 	fi
 }
 
+check_systemd_dropins() {
+	[ -d "/etc/systemd/system/${SVC_NAME}.service.d" ] || return 0
+	for _df in "/etc/systemd/system/${SVC_NAME}.service.d"/*.conf; do
+		[ -f "$_df" ] || continue
+		while IFS= read -r _line || [ -n "$_line" ]; do
+			case "$_line" in
+				BindPaths=*|BindReadOnlyPaths=*)
+					_val=${_line#*=}
+					for _item in $_val; do
+						_src=${_item%%:*}
+						case "$_src" in
+							""|-*) continue ;;
+						esac
+						_src=${_src#+}
+						if [ -n "$_src" ] && [ ! -e "$_src" ]; then
+							warn "检测到 $_df 挂载了不存在的路径 $_src，会导致 systemd 报 226/NAMESPACE 启动失败；请补回该文件或移除 $_df"
+						fi
+					done
+					;;
+			esac
+		done < "$_df"
+	done
+}
+
 write_service() {
 	ensure_tsb_group
 	if [ "$INIT_SYS" = "systemd" ]; then
@@ -515,6 +535,7 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
+		check_systemd_dropins
 		systemctl daemon-reload
 	else
 		cat > "/etc/init.d/${SVC_NAME}" <<EOF
@@ -759,9 +780,6 @@ write_config() {
 			printf 'obfs = true\n'
 			printf 'obfs-prefix = "tls"\n'
 		fi
-		if [ -n "$TS_TCP_PORT" ]; then
-			printf 'tcp-listen = ":%s"\n' "$TS_TCP_PORT"
-		fi
 		if [ -n "$TS_MAX_RATE" ]; then
 			printf 'max-rate = "%s"\n' "$TS_MAX_RATE"
 		fi
@@ -788,8 +806,6 @@ apply_service() {
 			_ok=0
 		elif [ "${TS_PORT_END:-0}" -gt "$TS_PORT" ] && ! udp_port_ours "$TS_PORT_END"; then
 			_ok=0
-		elif [ -n "$TS_TCP_PORT" ] && ! tcp_port_ours "$TS_TCP_PORT"; then
-			_ok=0
 		fi
 		if [ "$_ok" = "1" ]; then
 			ok "服务已运行"
@@ -799,7 +815,7 @@ apply_service() {
 		sleep 0.3 2>/dev/null || sleep 1
 	done
 	svc_log 30 0
-	die "端口没起来（UDP ${TS_PORT}${TS_TCP_PORT:+ / TCP $TS_TCP_PORT}），请看上面的日志"
+	die "端口没起来（UDP ${TS_PORT}），请看上面的日志"
 }
 
 # ── 客户端配置输出 ────────────────────────────────────
@@ -841,20 +857,6 @@ EOF
 )
 	fi
 
-	_tcp_block=""
-	if [ -n "$TS_TCP_PORT" ]; then
-		_thp=$(format_host_port "${TS_TCP_PUB_PORT:-$TS_TCP_PORT}")
-		if [ "$TS_LOOK" = "quic" ]; then
-			_turi="tsubasa://${TS_PASSWORD}@${_thp}?transport=tcp&look=tls&sni=${TS_LOOK_SITE}#${_host}-Tsubasa-TCP"
-		else
-			_turi="tsubasa://${TS_PASSWORD}@${_thp}?transport=tcp&obfs=tls#${_host}-Tsubasa-TCP"
-		fi
-		_tcp_block="
-【TCP 应急回退链接】UDP 被彻底封死时用（监听 TCP ${TS_TCP_PORT}）
-${_turi}
-"
-	fi
-
 	_range_tip="监听端口：UDP ${TS_PORT}（单端口）"
 	if [ "${TS_PORT_END:-0}" -gt "$TS_PORT" ]; then
 		_range_tip="监听范围：UDP ${TS_PORT}-${TS_PORT_END}（客户端填首端口 ${TS_PUB_PORT} 会自动发现其余端口）"
@@ -865,7 +867,7 @@ ${_turi}
 	cat > "$INFO_FILE.tmp" <<EOF
 【Tsubasa 分享链接】给 Yamabiko 桌面面板 / TUN 模式导入
 ${_uri}
-${_tcp_block}
+
 ${_mode_tip}
 ${_range_tip}
 隧道网段：${TS_TUN_ADDR}   ${_rate_tip}
@@ -897,7 +899,7 @@ enabled = true
 - 配置文件里的 control 用于配合 Yamabiko 桌面图形面板接管核心，hop 每 10 分钟无感换源端口防长流特征
 - 手机端目前暂不可日常使用（无 Android 版，iOS 仅有未实机运行过的未签名 IPA）
 - 上游 Tsubasa 采用 PolyForm Noncommercial 许可，仅限个人非商业使用
-- 云厂商安全组请放行上述 UDP 端口或端口范围${TS_TCP_PORT:+及 TCP $TS_TCP_PORT}
+- 云厂商安全组请放行上述 UDP 端口或端口范围
 EOF
 	chmod 600 "$INFO_FILE.tmp"
 	mv -f "$INFO_FILE.tmp" "$INFO_FILE"
@@ -1015,53 +1017,6 @@ pick_port_and_mode() {
 	TS_PORT_MODE="$_mode"
 }
 
-pick_tcp_fallback() {
-	_old_tcp=${TS_TCP_PORT:-0}
-	if [ -n "${TSUBASA_TCP_PORT+x}" ]; then
-		TS_TCP_PORT="$TSUBASA_TCP_PORT"
-		TS_TCP_PUB_PORT="${TSUBASA_TCP_PUB_PORT:-$TS_TCP_PORT}"
-		return 0
-	fi
-	# 只有 look=quic 才默认提供免证书偷站 TCP 回退选项；默认不开以免抢占已有网站的 443
-	if [ "$TS_LOOK" != "quic" ]; then
-		TS_TCP_PORT=""
-		TS_TCP_PUB_PORT=""
-		return 0
-	fi
-	_tdef="n"
-	[ -n "$TS_TCP_PORT" ] && _tdef="y"
-	if ! confirm "顺带开启免证书 TCP 偷站回退端口？（防 UDP 被彻底封死）" "$_tdef"; then
-		TS_TCP_PORT=""
-		TS_TCP_PUB_PORT=""
-		return 0
-	fi
-	_pdef="${TS_TCP_PORT:-443}"
-	if tcp_port_busy "$_pdef" "$_old_tcp" "$_old_tcp"; then
-		_pdef=$(rand_num 20000 55000)
-	fi
-	while :; do
-		_tp=$(ask "TCP 回退监听端口" "$_pdef")
-		case "$_tp" in
-			''|*[!0-9]*) warn "请输入 1-65535 的数字"; continue ;;
-		esac
-		if [ "$_tp" -lt 1 ] || [ "$_tp" -gt 65535 ]; then
-			warn "端口范围是 1-65535"
-			continue
-		fi
-		if tcp_port_busy "$_tp" "$_old_tcp" "$_old_tcp"; then
-			warn "TCP $_tp 已被占用，换一个"
-			continue
-		fi
-		TS_TCP_PORT="$_tp"
-		if [ "$TS_PORT_MODE" = "mapped" ]; then
-			TS_TCP_PUB_PORT=$(ask "TCP 映射外网端口" "$_tp")
-		else
-			TS_TCP_PUB_PORT="$_tp"
-		fi
-		break
-	done
-}
-
 # ── 核心操作 ──────────────────────────────────────────
 do_install() {
 	load_meta
@@ -1094,7 +1049,9 @@ do_install() {
 	[ -n "$TS_PORT" ] || TS_LOOK="quic"
 	pick_look_mode
 	pick_port_and_mode "$_old_lo" "$_old_hi" "${TS_PORT:-}"
-	pick_tcp_fallback
+	if [ -n "${TSUBASA_TCP_PORT:-}" ]; then
+		warn "上游 tsubasa-tun 312.25+ 已移除 tcp-listen 通道，已忽略 TSUBASA_TCP_PORT"
+	fi
 
 	if [ -n "${TSUBASA_MAX_RATE+x}" ]; then
 		TS_MAX_RATE="$TSUBASA_MAX_RATE"
@@ -1117,7 +1074,6 @@ do_install() {
 	else
 		fw_open_udp "$TS_PORT"
 	fi
-	[ -n "$TS_TCP_PORT" ] && fw_open_tcp "$TS_TCP_PORT"
 
 	install_self
 	apply_service
@@ -1133,15 +1089,13 @@ do_change_port() {
 	[ "$_old_hi" -lt "$_old_lo" ] && _old_hi=$_old_lo
 
 	pick_port_and_mode "$_old_lo" "$_old_hi" "$TS_PORT"
-	pick_tcp_fallback
 	if [ "$TS_PORT_END" -gt "$TS_PORT" ]; then
 		fw_open_udp "${TS_PORT}:${TS_PORT_END}"
 	else
 		fw_open_udp "$TS_PORT"
 	fi
-	[ -n "$TS_TCP_PORT" ] && fw_open_tcp "$TS_TCP_PORT"
 	apply_service
-	ok "端口已更新为 UDP $(listen_spec | tr -d ':')${TS_TCP_PORT:+，TCP $TS_TCP_PORT}"
+	ok "端口已更新为 UDP $(listen_spec | tr -d ':')"
 	show_info
 }
 
@@ -1149,7 +1103,6 @@ do_tune_mode() {
 	load_meta
 	[ -n "$TS_PORT" ] || { warn "还没安装 Tsubasa"; return 0; }
 	pick_look_mode
-	pick_tcp_fallback
 	if [ -n "${TSUBASA_MAX_RATE+x}" ]; then
 		TS_MAX_RATE="$TSUBASA_MAX_RATE"
 	else
@@ -1173,7 +1126,6 @@ do_tune_mode() {
 			TS_TAIL_REPAIR="0"
 		fi
 	fi
-	[ -n "$TS_TCP_PORT" ] && fw_open_tcp "$TS_TCP_PORT"
 	apply_service
 	ok "伪装模式、限速与尾包修复设置已更新"
 	show_info
@@ -1291,6 +1243,7 @@ do_uninstall() {
 	rm -f "$ROUTE_BIN" "$ROUTE_BIN.tmp" "/usr/local/libexec/tsubasa-sb" "/usr/local/libexec/tsubasa-sb.old"
 	svc_disable
 	rm -f "/etc/systemd/system/${SVC_NAME}.service" "/etc/init.d/${SVC_NAME}" "/var/log/${SVC_NAME}.log"
+	rm -rf "/etc/systemd/system/${SVC_NAME}.service.d"
 	if [ "$INIT_SYS" = "systemd" ]; then
 		systemctl daemon-reload >/dev/null 2>&1 || true
 	fi
@@ -1327,7 +1280,7 @@ status_line() {
 		[ "$TS_LOOK" = "quic" ] && _m="quic (${TS_LOOK_SITE})"
 		_tr_st="开启"
 		[ "$TS_TAIL_REPAIR" = "0" ] && _tr_st="关闭（省流量）"
-		printf '  伪装: %s   监听: UDP %s%s\n' "$_m" "$(listen_spec | tr -d ':')" "${TS_TCP_PORT:+ + TCP $TS_TCP_PORT}"
+		printf '  伪装: %s   监听: UDP %s\n' "$_m" "$(listen_spec | tr -d ':')"
 		printf '  外网端口: %s   网段: %s   限速: %s   尾包修复: %s\n' "$TS_PUB_PORT" "$TS_TUN_ADDR" "${TS_MAX_RATE:-不限}" "$_tr_st"
 	fi
 	if [ -x "$ROUTE_BIN" ]; then
@@ -1397,7 +1350,6 @@ Tsubasa 独立一键安装与管理脚本
   TSUBASA_PORT=25000         监听首端口（高位自动 8 连，443 等低位自动单端口）
   TSUBASA_MODE=direct|mapped 独享公网或映射单端口
   TSUBASA_PUB_PORT=35000     mapped 模式下的外网 UDP 端口
-  TSUBASA_TCP_PORT=443       可选：免证书 TCP 偷站回退端口（留空关闭）
   TSUBASA_MAX_RATE=100M      可选：服务端出口限速（小口子小鸡建议设置）
   TSUBASA_TAIL_REPAIR=1|0    尾包修复开关（默认 1 开，填 0 关省流量）
   TSUBASA_PASSWORD=...       自定义密码
